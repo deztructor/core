@@ -1,5 +1,7 @@
 """Provides device triggers for sensors."""
 
+import logging
+
 import voluptuous as vol
 
 from homeassistant.components.device_automation import (
@@ -9,6 +11,7 @@ from homeassistant.components.device_automation import (
 )
 from homeassistant.components.homeassistant.triggers import (
     numeric_state as numeric_state_trigger,
+    state as state_trigger,
 )
 from homeassistant.const import (
     CONF_ABOVE,
@@ -29,6 +32,8 @@ from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
 from . import ATTR_STATE_CLASS, DOMAIN, SensorDeviceClass
+
+_LOGGER = logging.getLogger(__name__)
 
 DEVICE_CLASS_NONE = "none"
 
@@ -157,75 +162,72 @@ ENTITY_TRIGGERS = {
 }
 
 
-TRIGGER_SCHEMA = vol.All(
-    DEVICE_TRIGGER_BASE_SCHEMA.extend(
-        {
-            vol.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
-            vol.Required(CONF_TYPE): vol.In(
-                [
-                    CONF_ABSOLUTE_HUMIDITY,
-                    CONF_APPARENT_POWER,
-                    CONF_AQI,
-                    CONF_AREA,
-                    CONF_ATMOSPHERIC_PRESSURE,
-                    CONF_BATTERY_LEVEL,
-                    CONF_BLOOD_GLUCOSE_CONCENTRATION,
-                    CONF_CO,
-                    CONF_CO2,
-                    CONF_CONDUCTIVITY,
-                    CONF_CURRENT,
-                    CONF_DATA_RATE,
-                    CONF_DATA_SIZE,
-                    CONF_DISTANCE,
-                    CONF_DURATION,
-                    CONF_ENERGY,
-                    CONF_ENERGY_DISTANCE,
-                    CONF_FREQUENCY,
-                    CONF_GAS,
-                    CONF_HUMIDITY,
-                    CONF_ILLUMINANCE,
-                    CONF_IRRADIANCE,
-                    CONF_MOISTURE,
-                    CONF_MONETARY,
-                    CONF_NITROGEN_DIOXIDE,
-                    CONF_NITROGEN_MONOXIDE,
-                    CONF_NITROUS_OXIDE,
-                    CONF_OZONE,
-                    CONF_PH,
-                    CONF_PM1,
-                    CONF_PM10,
-                    CONF_PM25,
-                    CONF_PM4,
-                    CONF_POWER,
-                    CONF_POWER_FACTOR,
-                    CONF_PRECIPITATION,
-                    CONF_PRECIPITATION_INTENSITY,
-                    CONF_PRESSURE,
-                    CONF_REACTIVE_ENERGY,
-                    CONF_REACTIVE_POWER,
-                    CONF_SIGNAL_STRENGTH,
-                    CONF_SOUND_PRESSURE,
-                    CONF_SPEED,
-                    CONF_SULPHUR_DIOXIDE,
-                    CONF_TEMPERATURE,
-                    CONF_VOLATILE_ORGANIC_COMPOUNDS,
-                    CONF_VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-                    CONF_VOLTAGE,
-                    CONF_VOLUME,
-                    CONF_VOLUME_FLOW_RATE,
-                    CONF_WATER,
-                    CONF_WEIGHT,
-                    CONF_WIND_DIRECTION,
-                    CONF_WIND_SPEED,
-                    CONF_VALUE,
-                ]
-            ),
-            vol.Optional(CONF_BELOW): vol.Any(vol.Coerce(float)),
-            vol.Optional(CONF_ABOVE): vol.Any(vol.Coerce(float)),
-            vol.Optional(CONF_FOR): cv.positive_time_period_dict,
-        }
-    ),
-    cv.has_at_least_one_key(CONF_BELOW, CONF_ABOVE),
+TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
+    {
+        vol.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
+        vol.Required(CONF_TYPE): vol.In(
+            [
+                CONF_ABSOLUTE_HUMIDITY,
+                CONF_APPARENT_POWER,
+                CONF_AQI,
+                CONF_AREA,
+                CONF_ATMOSPHERIC_PRESSURE,
+                CONF_BATTERY_LEVEL,
+                CONF_BLOOD_GLUCOSE_CONCENTRATION,
+                CONF_CO,
+                CONF_CO2,
+                CONF_CONDUCTIVITY,
+                CONF_CURRENT,
+                CONF_DATA_RATE,
+                CONF_DATA_SIZE,
+                CONF_DISTANCE,
+                CONF_DURATION,
+                CONF_ENERGY,
+                CONF_ENERGY_DISTANCE,
+                CONF_FREQUENCY,
+                CONF_GAS,
+                CONF_HUMIDITY,
+                CONF_ILLUMINANCE,
+                CONF_IRRADIANCE,
+                CONF_MOISTURE,
+                CONF_MONETARY,
+                CONF_NITROGEN_DIOXIDE,
+                CONF_NITROGEN_MONOXIDE,
+                CONF_NITROUS_OXIDE,
+                CONF_OZONE,
+                CONF_PH,
+                CONF_PM1,
+                CONF_PM10,
+                CONF_PM25,
+                CONF_PM4,
+                CONF_POWER,
+                CONF_POWER_FACTOR,
+                CONF_PRECIPITATION,
+                CONF_PRECIPITATION_INTENSITY,
+                CONF_PRESSURE,
+                CONF_REACTIVE_ENERGY,
+                CONF_REACTIVE_POWER,
+                CONF_SIGNAL_STRENGTH,
+                CONF_SOUND_PRESSURE,
+                CONF_SPEED,
+                CONF_SULPHUR_DIOXIDE,
+                CONF_TEMPERATURE,
+                CONF_VOLATILE_ORGANIC_COMPOUNDS,
+                CONF_VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+                CONF_VOLTAGE,
+                CONF_VOLUME,
+                CONF_VOLUME_FLOW_RATE,
+                CONF_WATER,
+                CONF_WEIGHT,
+                CONF_WIND_DIRECTION,
+                CONF_WIND_SPEED,
+                CONF_VALUE,
+            ]
+        ),
+        vol.Optional(CONF_BELOW): vol.Any(vol.Coerce(float)),
+        vol.Optional(CONF_ABOVE): vol.Any(vol.Coerce(float)),
+        vol.Optional(CONF_FOR): cv.positive_time_period_dict,
+    }
 )
 
 
@@ -236,6 +238,30 @@ async def async_attach_trigger(
     trigger_info: TriggerInfo,
 ) -> CALLBACK_TYPE:
     """Listen for state changes based on configuration."""
+    _LOGGER.debug("Attaching device trigger for config: %s", config)
+
+    if CONF_ABOVE not in config and CONF_BELOW not in config:
+        state_config = {
+            "platform": "state",
+            CONF_ENTITY_ID: config[CONF_ENTITY_ID],
+            "to": None,
+        }
+        if CONF_FOR in config:
+            state_config[CONF_FOR] = config[CONF_FOR]
+
+        _LOGGER.debug(
+            "Attaching state trigger for entity %s with config %s",
+            config[CONF_ENTITY_ID],
+            state_config,
+        )
+        state_config = await state_trigger.async_validate_trigger_config(
+            hass, state_config
+        )
+
+        return await state_trigger.async_attach_trigger(
+            hass, state_config, action, trigger_info, platform_type="device"
+        )
+
     numeric_state_config = {
         numeric_state_trigger.CONF_PLATFORM: "numeric_state",
         numeric_state_trigger.CONF_ENTITY_ID: config[CONF_ENTITY_ID],
@@ -246,6 +272,12 @@ async def async_attach_trigger(
         numeric_state_config[numeric_state_trigger.CONF_BELOW] = config[CONF_BELOW]
     if CONF_FOR in config:
         numeric_state_config[CONF_FOR] = config[CONF_FOR]
+
+    _LOGGER.debug(
+        "Attaching numeric_state trigger for entity %s with config %s",
+        config[CONF_ENTITY_ID],
+        numeric_state_config,
+    )
 
     numeric_state_config = await numeric_state_trigger.async_validate_trigger_config(
         hass, numeric_state_config
